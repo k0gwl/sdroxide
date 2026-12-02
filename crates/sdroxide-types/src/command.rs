@@ -1357,4 +1357,18 @@ pub enum Command {
     /// [`crate::RadioState::pa_enable`]). Ignored by a radio with no such
     /// switch. Appended for the usual reason.
     SetPa(bool),
+    /// Send the voice sidebands to a CAT rig on its DATA position — USB as
+    /// USB-D, LSB as LSB-D — so the over is taken from the rig's data input
+    /// rather than its microphone. For voice that arrives at the rig over its
+    /// data/USB audio input from somewhere other than its microphone (a remote
+    /// voice link), where an ordinary SSB band change sending plain USB would
+    /// switch that input off.
+    ///
+    /// A session state, not a setting: it is never written to `radio.json` and
+    /// is off again when sdroxide starts, so a script that dies part way
+    /// through a remote session cannot leave the station on the data input for
+    /// good. It does survive the radio being reopened. Ignored on a radio that
+    /// has no such switch ([`crate::RadioState::phone_data`] is `None`).
+    /// Appended for the usual reason.
+    SetPhoneData(bool),
 }

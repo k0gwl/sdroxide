@@ -3372,6 +3372,11 @@ struct Engine {
     /// keeps the per-tick check allocation-free; the full snapshot is only
     /// built when something actually moved.
     rigctld_seen: Option<RigDigest>,
+    /// The session's phone-on-DATA switch — see `Command::SetPhoneData`. Held
+    /// here rather than only in the source so that it survives the radio being
+    /// reopened (an Apply, a dropped link), and never saved, so that it does
+    /// not survive sdroxide itself.
+    phone_data: bool,
     /// Most recent S-meter reading, so rigctld's `STRENGTH` level has a value
     /// to report between meter updates.
     last_s_dbm: f32,
@@ -4302,6 +4307,8 @@ fn engine_thread(
     // Whether this machine has an nrsc5 to decode HD Radio with. Asked here, on
     // the machine the decoder would run on, so a remote client greys the mode
     // out for the station's reason rather than its own.
+    // Off at every start: a session state, never saved.
+    state.phone_data = source.phone_data();
     state.hd_radio_unavailable = source
         .mode_unavailable(Mode::HdRadio)
         .or_else(sdroxide_nrsc5::unavailable_reason)
@@ -4885,6 +4892,7 @@ fn engine_thread(
         rigctld_cfg: RigctldConfig::default(),
         rigctld_err: None,
         rigctld_seen: None,
+        phone_data: false,
         last_s_dbm: -127.0,
         meter_held: None,
         rds_dial_hz: 0.0,
@@ -5839,6 +5847,7 @@ struct RigDigest {
     /// The front-end gain's setting and range, by bit pattern.
     rf_gain: Option<(u64, u64, u64)>,
     ranges: (usize, usize),
+    phone_data: Option<bool>,
 }
 
 impl RigDigest {
@@ -5877,6 +5886,7 @@ impl RigDigest {
                 .as_ref()
                 .map(|g| (g.value.to_bits(), g.min.to_bits(), g.max.to_bits())),
             ranges: (s.rx_ranges.len(), s.tx_ranges.len()),
+            phone_data: s.phone_data,
         }
     }
 }
@@ -9766,6 +9776,27 @@ impl Engine {
             // [`Engine::band_antenna`] and not stored in a memory channel: the
             // radio recalls it per band itself, and a preference held here
             // would fight that on every band change.
+            // Voice on the rig's DATA position, for a remote voice session.
+            // Live: the serial thread changes what its next mode command says,
+            // and this sends that command now when the rig is on a voice
+            // sideband, so the session starts on the data input rather than
+            // at the next band change. Nothing is sent from a digital mode, a
+            // CW or AM or FM one, or under `Mode control: Radio` — none of
+            // them is a voice sideband this switch speaks for.
+            SetPhoneData(on) => {
+                if self.source.phone_data().is_none() {
+                    return;
+                }
+                self.phone_data = on;
+                self.source.set_phone_data(on);
+                if matches!(self.state.rx[0].mode, Mode::Usb | Mode::Lsb) {
+                    let _ = self.source.set_control_mode(self.control_mode());
+                }
+                if self.state.phone_data != Some(on) {
+                    self.state.phone_data = Some(on);
+                    let _ = self.event_tx.send(RadioEvent::State(self.state.clone()));
+                }
+            }
             SetRxAntenna(on) => {
                 if !self.caps.has_rx_antenna {
                     return;
@@ -13537,6 +13568,7 @@ impl Engine {
                 value,
             }),
             can_tx: self.caps.is_transmit_capable(),
+            phone_data: self.state.phone_data,
             rx_ranges: self.caps.freq_ranges_rx.clone(),
             tx_ranges: self.caps.freq_ranges_tx.clone(),
         }
@@ -13608,6 +13640,7 @@ impl Engine {
                 .rigctld_rf_gain()
                 .map(|(g, value)| (value.to_bits(), g.min_db.to_bits(), g.max_db.to_bits())),
             ranges: (self.caps.freq_ranges_rx.len(), self.caps.freq_ranges_tx.len()),
+            phone_data: self.state.phone_data,
         }
     }
 
@@ -17960,6 +17993,12 @@ impl Engine {
         self.adopt_rig_tx(false, "a new interface");
         self.source = source;
         self.receive_mode_seen = None;
+        // The session's phone-on-DATA switch outlives the front end it was
+        // set on. Told to the new one before anything commands its mode.
+        if self.phone_data && self.source.phone_data().is_some() {
+            self.source.set_phone_data(true);
+        }
+        self.state.phone_data = self.source.phone_data();
         // The old front end's pipeline went with it.
         self.center_trail.clear();
         self.stream_center_hz = self.source.center_hz();

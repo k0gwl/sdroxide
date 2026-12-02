@@ -2482,6 +2482,7 @@ impl SdroxideApp {
                         self.caps.as_ref(),
                         &self.state.antenna_rx,
                         self.state.rx_antenna,
+                        self.state.phone_data,
                         self.radio_audio_devices
                             .as_ref()
                             .map(|(i, o)| (i.as_slice(), o.as_slice())),

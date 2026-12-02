@@ -1346,6 +1346,10 @@ enum CatCmd {
     /// The rig's own power setting, one of its numbered steps — see
     /// [`Protocol::set_power_step`].
     PowerStep(u8),
+    /// Send the voice sidebands on the rig's DATA position from now on — see
+    /// [`commanded_mode_with`]. Changes what the next mode command says, and
+    /// sends nothing by itself.
+    PhoneData(bool),
     Stop,
 }
 
@@ -1526,6 +1530,13 @@ impl CatHandle {
     /// Ignored by a family that has no such setting.
     pub fn set_power_step(&self, code: u8) {
         let _ = self.cmd_tx.send(CatCmd::PowerStep(code));
+    }
+    /// Send the voice sidebands on the rig's DATA position from now on (`true`),
+    /// or as the plain sidebands again — see `Command::SetPhoneData`. Sends
+    /// nothing to the rig by itself: the next mode command carries it, so a
+    /// caller that wants the rig moved now follows this with [`Self::set_mode`].
+    pub fn set_phone_data(&self, on: bool) {
+        let _ = self.cmd_tx.send(CatCmd::PhoneData(on));
     }
     /// Whether [`Self::set_rig_power`] reaches this rig.
     pub fn commands_rig_power(&self) -> bool {
@@ -2112,11 +2123,21 @@ const RECONNECT_PAUSE: Duration = Duration::from_secs(1);
 /// sleep, so a thread that is being shut down does not first spend a second
 /// waiting to reconnect to something nobody is listening to any more. Returns
 /// true if the thread should stop.
-fn pause_before_reconnect(cmd_rx: &Receiver<CatCmd>) -> bool {
-    matches!(
-        cmd_rx.recv_timeout(RECONNECT_PAUSE),
-        Ok(CatCmd::Stop) | Err(crossbeam_channel::RecvTimeoutError::Disconnected)
-    )
+///
+/// Every other command that arrives in the pause is dropped — there is no rig to
+/// carry it out, and the engine re-asserts what matters once the link is back —
+/// except the phone-on-DATA switch, which is a state of the thread rather than
+/// something to send, and which the next mode command after the reconnect must
+/// already know.
+fn pause_before_reconnect(cmd_rx: &Receiver<CatCmd>, phone_data: &std::cell::Cell<bool>) -> bool {
+    match cmd_rx.recv_timeout(RECONNECT_PAUSE) {
+        Ok(CatCmd::Stop) | Err(crossbeam_channel::RecvTimeoutError::Disconnected) => true,
+        Ok(CatCmd::PhoneData(on)) => {
+            phone_data.set(on);
+            false
+        }
+        _ => false,
+    }
 }
 
 /// Write one frame, leaving at least [`FRAME_GAP`] since the last one went out.
@@ -2538,7 +2559,26 @@ fn apply_line(port: &mut dyn Link, forced: LineState, rts: bool) {
 /// inverted and decodes for nobody (issue #317). Without a dial the sideband
 /// cannot be worked out, so the upper pair is assumed, as it was for every
 /// mode before this took a frequency at all.
+#[cfg(test)]
 fn commanded_mode(cfg: &CatConfig, app_mode: Mode, dial_hz: Option<f64>) -> Option<Mode> {
+    commanded_mode_with(cfg, false, app_mode, dial_hz)
+}
+
+/// [`commanded_mode`], with the session's phone-on-DATA switch
+/// (`Command::SetPhoneData`) taken into account.
+///
+/// On, the voice sidebands go to the rig on its DATA position — USB as USB-D,
+/// LSB as LSB-D — so a voice over arriving at the rig's data input (a remote
+/// voice link) is not switched off by the next SSB band change, which would
+/// otherwise send the plain sideband and clear the rig's DATA flag. Only the
+/// voice sidebands: the digital modes have `digi_mode` for this already, and CW,
+/// AM and FM are what they are. `Mode control: Radio` still means hands off.
+fn commanded_mode_with(
+    cfg: &CatConfig,
+    phone_data: bool,
+    app_mode: Mode,
+    dial_hz: Option<f64>,
+) -> Option<Mode> {
     let rides_digi_sideband = (app_mode.is_digital() && !app_mode.is_carrier_centered())
         || (app_mode == Mode::Cw && cfg.cw_keying == CwKeying::Audio);
     if rides_digi_sideband {
@@ -2550,6 +2590,11 @@ fn commanded_mode(cfg: &CatConfig, app_mode: Mode, dial_hz: Option<f64>) -> Opti
         };
     }
     match cfg.mode_control {
+        ModeControl::Cat if phone_data => Some(match app_mode {
+            Mode::Usb => Mode::Digu,
+            Mode::Lsb => Mode::Digl,
+            m => m,
+        }),
         ModeControl::Cat => Some(app_mode),
         ModeControl::Radio => None,
     }
@@ -2695,8 +2740,14 @@ fn serial_thread(
     let mut last_rfl: Option<f32> = None;
     // See `commanded_mode` for the app-mode → rig-mode policy. The dial comes
     // in because one mode's sideband follows the band — see there.
+    //
+    // The phone-on-DATA switch is the one input to it that changes while the
+    // link is up: a session state the engine sets at any moment, rather than
+    // configuration fixed when the port opened. A `Cell` so the closure can
+    // read it while the command loop below writes it.
+    let phone_data = std::cell::Cell::new(false);
     let mode_cmd = |app_mode: Mode, dial: Option<f64>| -> Option<Mode> {
-        commanded_mode(&cfg, app_mode, dial)
+        commanded_mode_with(&cfg, phone_data.get(), app_mode, dial)
     };
 
     loop {
@@ -2717,10 +2768,15 @@ fn serial_thread(
             }
             Err(e) => {
                 warn!(link = %link_label(&cfg), "CAT open failed: {e}");
-                // Wait, but still honor a Stop.
+                // Wait, but still honor a Stop — and keep the phone-on-DATA
+                // switch, for the reason `pause_before_reconnect` gives.
                 match cmd_rx.recv_timeout(Duration::from_secs(2)) {
                     Ok(CatCmd::Stop) | Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
                         return;
+                    }
+                    Ok(CatCmd::PhoneData(on)) => {
+                        phone_data.set(on);
+                        continue;
                     }
                     _ => continue,
                 }
@@ -2837,7 +2893,7 @@ fn serial_thread(
         };
         if opening_failed {
             warn!(link = %link_label(&cfg), "CAT link failed while opening; reconnecting");
-            if pause_before_reconnect(&cmd_rx) {
+            if pause_before_reconnect(&cmd_rx, &phone_data) {
                 return;
             }
             continue;
@@ -3232,6 +3288,9 @@ fn serial_thread(
                             break 'io true;
                         }
                     }
+                    // Nothing to write: it changes what the next mode command
+                    // says, and the engine sends that command straight after.
+                    Ok(CatCmd::PhoneData(on)) => phone_data.set(on),
                     // Not coalesced and not rate limited: an antenna is a click
                     // on a two-entry list, not a slider being dragged, and it
                     // is one frame either way.
@@ -3886,7 +3945,7 @@ fn serial_thread(
 
         if broke {
             warn!("CAT link error; reconnecting");
-            if pause_before_reconnect(&cmd_rx) {
+            if pause_before_reconnect(&cmd_rx, &phone_data) {
                 return;
             }
         } else {
@@ -4214,6 +4273,35 @@ mod tests {
     fn an_on_screen_digu_still_obeys_mode_control_not_digi_mode() {
         let cfg = CatConfig { digi_mode: DigiMode::Radio, ..CatConfig::default() };
         assert_eq!(commanded_mode(&cfg, Mode::Digu, Some(7_040_000.0)), Some(Mode::Digu));
+    }
+
+    /// Phone on DATA, for remote voice: the voice sidebands go out on the
+    /// rig's DATA position, so an SSB band change no longer clears the rig's
+    /// DATA flag — and nothing else moves.
+    #[test]
+    fn phone_data_sends_the_voice_sidebands_on_data() {
+        let cfg = CatConfig::default();
+        let m40 = Some(7_150_000.0);
+        let m20 = Some(14_250_000.0);
+        assert_eq!(commanded_mode_with(&cfg, true, Mode::Usb, m20), Some(Mode::Digu));
+        assert_eq!(commanded_mode_with(&cfg, true, Mode::Lsb, m40), Some(Mode::Digl));
+        // Off is exactly what it always was.
+        assert_eq!(commanded_mode_with(&cfg, false, Mode::Usb, m20), Some(Mode::Usb));
+        assert_eq!(commanded_mode_with(&cfg, false, Mode::Lsb, m40), Some(Mode::Lsb));
+        // Not a voice sideband, so not this switch's business.
+        for m in [Mode::Cw, Mode::Am, Mode::Nfm, Mode::Digu, Mode::Digl] {
+            assert_eq!(commanded_mode_with(&cfg, true, m, m20), Some(m), "{m:?}");
+        }
+    }
+
+    /// The digital modes keep their own `digi_mode` choice — a plain-USB FT8
+    /// stays plain USB — and `Mode control: Radio` still sends nothing.
+    #[test]
+    fn phone_data_leaves_the_digital_modes_and_hands_off_alone() {
+        let usb = CatConfig { digi_mode: DigiMode::Usb, ..CatConfig::default() };
+        assert_eq!(commanded_mode_with(&usb, true, Mode::Ft8, Some(14_074_000.0)), Some(Mode::Usb));
+        let hands_off = CatConfig { mode_control: ModeControl::Radio, ..CatConfig::default() };
+        assert_eq!(commanded_mode_with(&hands_off, true, Mode::Usb, Some(14_250_000.0)), None);
     }
 
     /// The digital modes' sideband choice is not disturbed by how CW is keyed.

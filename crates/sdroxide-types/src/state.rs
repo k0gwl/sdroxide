@@ -759,6 +759,12 @@ pub struct RadioState {
     /// position.
     #[serde(default)]
     pub pa_enable: Option<bool>,
+    /// Whether the voice sidebands go to the rig on its DATA position — see
+    /// [`crate::Command::SetPhoneData`]. `None` on a radio with no such switch,
+    /// which is every front end but a CAT rig. Appended last: postcard numbers
+    /// fields by position.
+    #[serde(default)]
+    pub phone_data: Option<bool>,
 }
 
 /// Where a radio's built-in antenna tuner stands, as the radio reports it.
@@ -847,6 +853,7 @@ impl Default for RadioState {
             sonde: crate::SondeSettings::default(),
             hfdl_outputs: crate::HfdlOutputs::default(),
             pa_enable: None,
+            phone_data: None,
         }
     }
 }

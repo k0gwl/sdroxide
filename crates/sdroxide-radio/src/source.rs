@@ -327,6 +327,16 @@ pub trait IqSource: Send {
     /// Not an assertion: what comes back is adopted. Free on a front end with
     /// nothing to ask.
     fn reread_rx_antenna(&mut self) {}
+    /// Whether the voice sidebands go to this rig on its DATA position — see
+    /// `Command::SetPhoneData`. `None` — the default — on every front end that
+    /// has no such switch, which is all but a CAT rig; `Some` becomes
+    /// `RadioState::phone_data`.
+    fn phone_data(&self) -> Option<bool> {
+        None
+    }
+    /// Turn that on or off. Sends nothing by itself: the next mode command
+    /// carries it, and the engine sends one straight after.
+    fn set_phone_data(&mut self, _on: bool) {}
     /// Whether this radio has a built-in antenna tuner sdroxide can drive, and
     /// what it is doing.
     ///
@@ -1650,6 +1660,12 @@ impl IqSource for ConvertedSource {
     }
     fn reread_rx_antenna(&mut self) {
         self.inner.reread_rx_antenna();
+    }
+    fn phone_data(&self) -> Option<bool> {
+        self.inner.phone_data()
+    }
+    fn set_phone_data(&mut self, on: bool) {
+        self.inner.set_phone_data(on)
     }
     /// The tuner sits between the radio and its aerial, behind any converter
     /// on the receive side, so it is the inner radio's.

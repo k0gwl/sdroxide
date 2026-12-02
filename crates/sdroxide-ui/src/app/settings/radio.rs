@@ -145,6 +145,8 @@ pub(in crate::app) fn settings_cat_tab(
     // antenna, where it has one, is in the receive path.
     antenna_rx: &str,
     rx_antenna: bool,
+    // The session's phone-on-DATA switch, `None` until a CAT rig is open.
+    phone_data: Option<bool>,
     // The sound cards on the machine the *rig* is plugged into, once that
     // machine has answered. `None` until it has.
     radio_audio: Option<(&[String], &[String])>,
@@ -447,6 +449,20 @@ pub(in crate::app) fn settings_cat_tab(
         ui.label(tr!("settings-radio-mode-control"));
         enum_combo(ui, "modectl", &mut cfg.cat.mode_control, &ModeControl::ALL, ModeControl::tr);
         ui.end_row();
+
+        // Live, like the receiving antenna: a session state sent the moment it
+        // is clicked, not a field of the configuration waiting for APPLY.
+        if let Some(on) = phone_data {
+            ui.label(tr!("settings-radio-phone-data"))
+                .on_hover_text(tr!("settings-radio-phone-data-hover"));
+            let mut on = on;
+            if crate::chrome::checkbox(ui, &mut on, tr!("settings-radio-phone-data-session"))
+                .changed()
+            {
+                cmds.push(Command::SetPhoneData(on));
+            }
+            ui.end_row();
+        }
 
         ui.label(tr!("settings-radio-digimode-mode"))
             .on_hover_text(tr!("settings-radio-what-put-radio-mode-sdroxide"));

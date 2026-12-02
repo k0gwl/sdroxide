@@ -9803,6 +9803,22 @@ only.
 - **PTT method** — `CAT`, `DTR`, `RTS`, or `VOX` (how transmit is keyed).
 - **Mode control** — `CAT` (sdroxide sets the radio's mode to match) or
   `Radio controlled` (you set the mode on the radio and sdroxide follows).
+- **Phone via DATA** — *This session*. On, sdroxide sends USB to the radio as
+  USB-D and LSB as LSB-D, so a voice over is taken from the radio's data (USB
+  audio) input rather than its microphone. It is for **remote voice**: voice
+  that reaches the radio through its data input from another program, where
+  an ordinary SSB band change would otherwise send plain USB or LSB and switch
+  that input off (on a Kenwood, `DA0;`). Band changes still move the radio
+  between LSB and USB by band; CW, AM, FM and the digital modes are not
+  affected, and `Radio controlled` still sends nothing. Turning it on while
+  the radio is in USB or LSB moves it onto the DATA position at once.
+
+  It is a session state, not a setting: it takes effect the moment it is
+  clicked (no APPLY), it survives **Apply / reconnect** and a dropped link,
+  and it is **off again whenever sdroxide starts** — so a remote session that
+  ends badly cannot leave the station on the data input for good. A program
+  can switch it through the rigctld server with `\sdx_set_phone_data`
+  ([6.8.1](#681-hamlib-rigctld-server)).
 - **Digimode mode** — what to switch the rig to for a mode sdroxide modulates
   through its sound card: `USB` (the plain sideband), `DIGI` (the rig's DATA /
   PKT position, so the over is taken from the data input with the microphone
@@ -14769,6 +14785,29 @@ a radio whose own squelch sdroxide drives, it is that squelch. `AGC` is
 Hamlib's `RIG_AGC_*` number: 0 off, 2 fast, 5 medium, 3 slow. The `NR` level
 is the strength (a third, two thirds, 1 for low, medium, high) of the engine
 chosen in the NR panel, which it leaves alone.
+
+**sdroxide's own commands.** Two commands on this server are not Hamlib's
+and change how sdroxide works, never the radio directly. They start `sdx_`,
+so they cannot collide with a command a later Hamlib adds, and a script that
+sends one to a real `rigctld` by mistake gets an error rather than something
+else. No Hamlib client sends them, and `rigctl` refuses them before they
+leave, so send them as text — `nc` is enough (use the port this server is set
+to, which is not 4532 when a real `rigctld` already holds that one):
+
+```
+echo '\sdx_set_phone_data 1' | nc -q1 127.0.0.1 4532    # RPRT 0
+echo '\sdx_get_phone_data'   | nc -q1 127.0.0.1 4532    # 1
+echo '\sdx_set_phone_data 0' | nc -q1 127.0.0.1 4532    # RPRT 0
+```
+
+- `\sdx_set_phone_data 1|0` (or `ON|OFF`) — turn **Phone via DATA**
+  ([6.2.2](#622-cat-radios-serial-control--usb-audio)) on or off for this
+  session. For a remote voice link: on when the session starts, off when it
+  ends.
+- `\sdx_get_phone_data` — `1` or `0`.
+
+Both answer `RPRT -11` (not available) on a radio that is not a CAT rig. They
+key nothing, so **Allow clients to transmit** does not apply to them.
 
 Setting up clients:
 

@@ -68,6 +68,11 @@ pub struct AudioCatSource {
     stream_scratch: Vec<f32>,
 
     cat: sdroxide_cat::CatHandle,
+    /// The phone-on-DATA switch as last told to the serial thread — see
+    /// `Command::SetPhoneData`. Kept here so it can be read back without a
+    /// round trip; the engine holds the session's truth and re-applies it to a
+    /// reopened source.
+    phone_data: bool,
     /// Top of the `27 00` amplitude scale on the rig the model list names —
     /// 160 on the IC-7300 generation, 200 on an IC-7760. Taken at open, since
     /// the model cannot change under a session.
@@ -382,6 +387,7 @@ impl AudioCatSource {
             tx_gain_scratch: Vec::new(),
             stream_scratch: Vec::new(),
             cat,
+            phone_data: false,
             scope_full_scale,
             cw_mcw,
             dial: Dial::at(center),
@@ -447,6 +453,7 @@ impl AudioCatSource {
             tx_gain_scratch: Vec::new(),
             stream_scratch: Vec::new(),
             cat,
+            phone_data: false,
             scope_full_scale: 160.0,
             cw_mcw: sdroxide_cat::effective_cw_keying(&cfg) == sdroxide_types::CwKeying::Audio,
             // Where the band starts, not where the radio is — nothing reads
@@ -1228,6 +1235,15 @@ impl IqSource for AudioCatSource {
 
     fn reread_rx_antenna(&mut self) {
         self.cat.reread_antenna();
+    }
+
+    fn phone_data(&self) -> Option<bool> {
+        Some(self.phone_data)
+    }
+
+    fn set_phone_data(&mut self, on: bool) {
+        self.phone_data = on;
+        self.cat.set_phone_data(on);
     }
 
     /// The panel's width control, sent to the only filter in the path.

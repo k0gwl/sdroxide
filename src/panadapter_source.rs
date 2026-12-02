@@ -889,6 +889,15 @@ impl IqSource for PanadapterSource {
         self.ctrl.reread_rx_antenna();
     }
 
+    /// The transceiver's, like its mode: it is the rig the voice goes out on.
+    fn phone_data(&self) -> Option<bool> {
+        self.ctrl.phone_data()
+    }
+
+    fn set_phone_data(&mut self, on: bool) {
+        self.ctrl.set_phone_data(on)
+    }
+
     /// The transceiver's tuner: it is the radio that transmits.
     fn atu(&self) -> Option<sdroxide_types::AtuState> {
         self.ctrl.atu()

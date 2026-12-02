@@ -1256,6 +1256,10 @@ settings-radio-ptt-method = PTT method
 settings-radio-how-transmit-keyed = How transmit is keyed.
 settings-radio-how-transmit-keyed-network-link = How transmit is keyed. A network link has no control lines, so DTR and RTS key nothing here — use CAT, which asks the daemon to key the radio, or VOX.
 settings-radio-mode-control = Mode control
+# Session switch: voice sidebands are sent to the rig as its DATA modes (USB-D / LSB-D).
+settings-radio-phone-data = Phone via DATA
+settings-radio-phone-data-session = This session
+settings-radio-phone-data-hover = Send USB and LSB to the radio as USB-D and LSB-D, so voice is taken from its data (USB audio) input instead of its microphone. For remote voice. Takes effect at once, and is off again when sdroxide starts. Scripts can set it with \sdx_set_phone_data on the rigctld server.
 settings-radio-digimode-mode = Digimode mode
 settings-radio-what-put-radio-mode-sdroxide =
     What to put the radio in for a mode sdroxide modulates through its sound card. "DIGI" selects the rig's DATA/PKT position, which takes the transmit audio from the USB or ACC input with the microphone path's speech processing out of it; "USB" leaves it on the plain sideband, for a radio already set to modulate SSB from its data input or one with no DATA position at all.

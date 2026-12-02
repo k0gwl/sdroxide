@@ -221,6 +221,15 @@ fn parse_vfo(s: &str) -> Option<Vfo> {
     }
 }
 
+/// An on/off argument: Hamlib's `1`/`0`, or `ON`/`OFF` for a person typing it.
+fn parse_switch(s: &str) -> Option<bool> {
+    match s.to_ascii_uppercase().as_str() {
+        "1" | "ON" => Some(true),
+        "0" | "OFF" => Some(false),
+        _ => None,
+    }
+}
+
 fn vfo_name(v: Vfo) -> &'static str {
     match v {
         Vfo::A => "VFOA",
@@ -653,6 +662,36 @@ fn dispatch(
         "stop_voice_mem" => {
             cmds.push(Command::VoicePlay(None));
             out.finish(OK, false)
+        }
+
+        // ── sdroxide's own switches ──────────────────────────────────────────
+        // Not Hamlib commands: no Hamlib client sends them, and `rigctl`
+        // refuses them before they leave. They are for a script that drives
+        // sdroxide itself (`echo '\sdx_set_phone_data 1' | nc localhost 4532`), and
+        // they change how sdroxide talks to its rig, never the rig directly.
+        //
+        // Phone on DATA: the voice sidebands go to a CAT rig on its DATA
+        // position, for voice arriving at the rig's data input — see
+        // `Command::SetPhoneData`. Not gated on `allow_tx`: it keys nothing,
+        // only chooses which input the next over is taken from.
+        "sdx_get_phone_data" => match st.phone_data {
+            Some(on) => {
+                out.value("Phone data", i32::from(on));
+                out.finish(OK, true)
+            }
+            None => out.finish(ENAVAIL, true),
+        },
+        "sdx_set_phone_data" => {
+            if st.phone_data.is_none() {
+                return out.finish(ENAVAIL, false);
+            }
+            match args.first().and_then(|a| parse_switch(a)) {
+                Some(on) => {
+                    cmds.push(Command::SetPhoneData(on));
+                    out.finish(OK, false)
+                }
+                None => out.finish(EINVAL, false),
+            }
         }
 
         // ── Identity and capabilities ────────────────────────────────────────
@@ -1113,6 +1152,41 @@ mod tests {
         assert!(dump.contains("ptt_type=0x0"));
         let tx_lines = dump.lines().filter(|l| l.contains("1 100")).count();
         assert_eq!(tx_lines, 0, "no TX ranges may be advertised");
+    }
+
+    /// sdroxide's own phone-on-DATA switch: read back as Hamlib reads a
+    /// function, set with `1`/`0` or `ON`/`OFF`, and not there at all on a
+    /// radio without it.
+    #[test]
+    fn phone_data_is_read_and_set() {
+        let cat = RigState { phone_data: Some(true), ..st() };
+        assert_eq!(run_with("\\sdx_get_phone_data", &cat, &RigctldConfig::default()).0, "1\n");
+        let (reply, _) = run_with("+\\sdx_get_phone_data", &cat, &RigctldConfig::default());
+        assert!(reply.contains("Phone data: 1"), "{reply}");
+
+        for (arg, on) in [("1", true), ("ON", true), ("on", true), ("0", false), ("OFF", false)] {
+            let (reply, cmds) =
+                run_with(&format!("\\sdx_set_phone_data {arg}"), &cat, &RigctldConfig::default());
+            assert_eq!(reply, "RPRT 0\n", "{arg}");
+            assert_eq!(cmds, vec![Command::SetPhoneData(on)], "{arg}");
+        }
+        let (reply, cmds) = run_with("\\sdx_set_phone_data maybe", &cat, &RigctldConfig::default());
+        assert_eq!(reply, "RPRT -1\n");
+        assert!(cmds.is_empty());
+        let (reply, cmds) = run_with("\\sdx_set_phone_data", &cat, &RigctldConfig::default());
+        assert_eq!(reply, "RPRT -1\n");
+        assert!(cmds.is_empty());
+
+        // It keys nothing, so the transmit gate does not apply.
+        let no_tx = RigctldConfig { allow_tx: false, ..RigctldConfig::default() };
+        assert_eq!(run_with("\\sdx_set_phone_data 1", &cat, &no_tx).0, "RPRT 0\n");
+
+        // An SDR has no such switch: not available, and nothing commanded.
+        let sdr = RigState { phone_data: None, ..st() };
+        assert_eq!(run_with("\\sdx_get_phone_data", &sdr, &RigctldConfig::default()).0, "RPRT -11\n");
+        let (reply, cmds) = run_with("\\sdx_set_phone_data 1", &sdr, &RigctldConfig::default());
+        assert_eq!(reply, "RPRT -11\n");
+        assert!(cmds.is_empty());
     }
 
     /// `send_voice_mem` is 1-based on the wire; out-of-range channels are an

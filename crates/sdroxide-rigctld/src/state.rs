@@ -70,6 +70,10 @@ pub struct RigState {
     /// Whether this radio can transmit at all. False empties the TX range list
     /// in `\dump_state`, which makes Hamlib itself refuse to key.
     pub can_tx: bool,
+    /// The session's phone-on-DATA switch (`Command::SetPhoneData`), for the
+    /// sdroxide-specific `\sdx_get_phone_data` / `\sdx_set_phone_data`. `None` on a
+    /// radio that has no such switch.
+    pub phone_data: Option<bool>,
     /// Tunable ranges in Hz, from the device capabilities.
     pub rx_ranges: Vec<(f64, f64)>,
     pub tx_ranges: Vec<(f64, f64)>,
@@ -108,6 +112,7 @@ impl Default for RigState {
             can_decimate: false,
             rf_gain: None,
             can_tx: false,
+            phone_data: None,
             rx_ranges: Vec::new(),
             tx_ranges: Vec::new(),
         }
